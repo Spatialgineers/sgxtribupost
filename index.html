@@ -204,7 +204,7 @@
 <body>
 
     <div id="render-container">
-        <video id="camera-feed" style="display: none;" autoplay playsinline muted></video>
+        <video id="camera-feed" style="display: none;" autoplay playsinline></video>
         <canvas id="texture-canvas" style="display: none;"></canvas>
     </div>
     
@@ -318,14 +318,19 @@
             const file = e.target.files[0];
             if (!file) return;
 
-            // Frenar cámara en vivo si estaba corriendo
-            if (currentStream) { currentStream.getTracks().forEach(track => track.stop()); }
+            // Frenar cámara en vivo si estaba corriendo y limpiar memoria de audio de la cámara
+            if (currentStream) { 
+                currentStream.getTracks().forEach(track => track.stop()); 
+                currentStream = null;
+            }
+            audioStream = null; // IMPORTANTE: Reseteamos el audio del micrófono
 
             const fileURL = URL.createObjectURL(file);
             video.srcObject = null;
             video.src = fileURL;
             video.loop = true;
-            video.muted = true; // Empieza muteado para permitir autoplay en navegadores
+            // FIX: Desactivar el mute para escuchar el video y permitir que captureStream recoja el audio.
+            video.muted = false; 
             
             video.onloadedmetadata = () => {
                 resize(); 
@@ -348,7 +353,13 @@
                 }, 400);
             };
 
-            video.play().catch(err => console.warn("No se pudo hacer autoplay del video subido:", err));
+            // Dado que fue activado por un clic del usuario, el autoplay no debe ser bloqueado.
+            // Si por alguna razón falla, hacemos fallback a muteado.
+            video.play().catch(err => {
+                console.warn("Autoplay con audio bloqueado por el navegador, forzando mute:", err);
+                video.muted = true;
+                video.play();
+            });
         });
 
         // --- 2. UBERSHADER SETUP ---
@@ -480,6 +491,7 @@
             }
 
             try {
+                video.muted = true; // El vivo por mic evita feedback de sí mismo
                 const stream = await navigator.mediaDevices.getUserMedia({ 
                     video: { facingMode: currentFacingMode, width: { ideal: 1280 }, height: { ideal: 720 } }, 
                     audio: { echoCancellation: true, noiseSuppression: true } 
@@ -648,7 +660,7 @@
                     ...visualStream.getVideoTracks(),
                     ...audioStream.getAudioTracks()
                 ]);
-            } else if (video.src) {
+            } else if (video.src && !video.srcObject) { // Extra seguridad: video es URL local y NO objeto de stream
                 let vidStream = null;
                 // Extraer stream del video subido para no perder el audio original
                 if (video.captureStream) vidStream = video.captureStream();
